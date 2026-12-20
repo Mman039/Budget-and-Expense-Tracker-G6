@@ -2,16 +2,23 @@ import { Ionicons } from "@expo/vector-icons";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame";
 import { ExpenseProvider, useExpenseData } from "../context/ExpenseContext";
-import { colors, expenseTrackerStyles as styles } from "../styles/expenseTrackerStyles";
-import { getLocalDate, getLastSevenDays, getStartOfWeek } from "../utils/dates";
+import {
+    colors,
+    expenseTrackerStyles as styles,
+} from "../styles/expenseTrackerStyles";
+import { getLastSevenDays, getLocalDate, getStartOfWeek } from "../utils/dates";
 import { AddExpenseScreen } from "./AddExpenseScreen";
 import { BudgetScreen } from "./BudgetScreen";
 import { HistoryScreen } from "./HistoryScreen";
 import { HomeScreen } from "./HomeScreen";
+import { ReportsScreen } from "./ReportsScreen";
+import { SetupScreen } from "./SetupScreen";
 import { StatsScreen } from "./StatsScreen";
 
 // Create the two main navigation types used by the app.
@@ -24,6 +31,7 @@ const tabIcons = {
   History: "list-outline",
   Budget: "wallet-outline",
   Stats: "bar-chart-outline",
+  Reports: "document-text-outline",
 };
 
 function LoadingScreen() {
@@ -68,9 +76,13 @@ function MainTabs({ navigation }) {
     expenses,
     weeklyBudget,
     monthlyBudget,
+    weekStartsOn,
+    reports,
     storageError,
     deleteExpense,
     saveBudgets,
+    archiveClosedPeriods,
+    getBackupData,
   } = useExpenseData();
   // Refresh the date once a minute so totals stay accurate during the day.
   const [now, setNow] = useState(() => new Date());
@@ -83,7 +95,10 @@ function MainTabs({ navigation }) {
   // Keep one local date string and use it for all current-day calculations.
   const today = getLocalDate(now);
   const currentMonth = today.slice(0, 7);
-  const weekStart = getStartOfWeek(now);
+  const weekStart = getStartOfWeek(now, weekStartsOn);
+  useEffect(() => {
+    archiveClosedPeriods(today);
+  }, [archiveClosedPeriods, today]);
   // Filter the full expense list into this month and this week.
   const monthExpenses = expenses.filter((expense) =>
     expense.date.startsWith(currentMonth),
@@ -117,6 +132,26 @@ function MainTabs({ navigation }) {
   });
 
   const openAddExpense = () => navigation.navigate("Add");
+  const createBackup = async () => {
+    try {
+      const fileUri = `${FileSystem.documentDirectory}centsible-backup-${today}.json`;
+      await FileSystem.writeAsStringAsync(
+        fileUri,
+        JSON.stringify(getBackupData(), null, 2),
+        { encoding: "utf8" },
+      );
+      await Sharing.shareAsync(fileUri, {
+        mimeType: "application/json",
+        dialogTitle: "Save your expense backup",
+        UTI: "public.json",
+      });
+    } catch (error) {
+      Alert.alert(
+        "Backup unavailable",
+        error.message || "The backup file could not be created.",
+      );
+    }
+  };
 
   return (
     <Tabs.Navigator
@@ -179,6 +214,7 @@ function MainTabs({ navigation }) {
               monthlyBudget={monthlyBudget}
               weekTotal={weekTotal}
               monthTotal={monthTotal}
+              onBackup={createBackup}
               onSave={(weeklyInput, monthlyInput) => {
                 const nextWeeklyBudget = Number(weeklyInput);
                 const nextMonthlyBudget = Number(monthlyInput);
@@ -208,6 +244,13 @@ function MainTabs({ navigation }) {
           </ScreenFrame>
         )}
       </Tabs.Screen>
+      <Tabs.Screen name="Reports">
+        {() => (
+          <ScreenFrame storageError={storageError}>
+            <ReportsScreen reports={reports} />
+          </ScreenFrame>
+        )}
+      </Tabs.Screen>
     </Tabs.Navigator>
   );
 }
@@ -222,13 +265,14 @@ function AddExpenseRoute({ navigation }) {
     removeQuickAdd,
     weeklyBudget,
     monthlyBudget,
+    weekStartsOn,
     expenses,
     storageError,
   } = useExpenseData();
   // Expense totals are based on the device's local date.
   const now = new Date();
   const today = getLocalDate(now);
-  const weekStart = getStartOfWeek(now);
+  const weekStart = getStartOfWeek(now, weekStartsOn);
   const weekTotal = expenses
     .filter((expense) => expense.date >= weekStart && expense.date <= today)
     .reduce((sum, expense) => sum + expense.amount, 0);
@@ -289,10 +333,18 @@ function AddExpenseRoute({ navigation }) {
 }
 
 function AppNavigation() {
-  const { isLoading, loadError } = useExpenseData();
+  const { isLoading, loadError, setupComplete, completeSetup } =
+    useExpenseData();
 
   if (isLoading) return <LoadingScreen />;
   if (loadError) return <StorageErrorScreen />;
+  if (!setupComplete) {
+    return (
+      <ScreenFrame>
+        <SetupScreen onComplete={completeSetup} />
+      </ScreenFrame>
+    );
+  }
 
   return (
     <NavigationContainer>

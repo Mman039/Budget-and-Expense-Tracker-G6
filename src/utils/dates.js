@@ -13,11 +13,24 @@ export function getLocalDate(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
-// Find Monday for the week that contains the given date.
-export function getStartOfWeek(date = new Date()) {
+// Find the configured first day for the week that contains the given date.
+export function getStartOfWeek(date = new Date(), weekStartsOn = 1) {
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  start.setDate(start.getDate() - ((start.getDay() - weekStartsOn + 7) % 7));
   return getLocalDate(start);
+}
+
+// Return the first day of the month that contains the given date.
+export function getStartOfMonth(date = new Date()) {
+  return getLocalDate(new Date(date.getFullYear(), date.getMonth(), 1));
+}
+
+// Move a YYYY-MM-DD date by a number of local calendar days.
+export function addDays(date, amount) {
+  const [year, month, day] = date.split("-").map(Number);
+  const next = new Date(year, month - 1, day);
+  next.setDate(next.getDate() + amount);
+  return getLocalDate(next);
 }
 
 // Make a list of dates for today and the six previous days.

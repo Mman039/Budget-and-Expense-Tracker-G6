@@ -1,13 +1,13 @@
-import { useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
+import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { BudgetProgress } from "../components/BudgetProgress";
 import { BudgetWarning } from "../components/BudgetWarning";
 import { Header } from "../components/Header";
 import { SectionTitle } from "../components/SectionTitle";
 import {
-  colors,
-  expenseTrackerStyles as styles,
+    colors,
+    expenseTrackerStyles as styles,
 } from "../styles/expenseTrackerStyles";
 import { formatAmount as money } from "../utils/currency";
 
@@ -21,6 +21,7 @@ export function BudgetScreen({
   weekTotal,
   monthTotal,
   onSave,
+  onBackup,
 }) {
   // Text inputs keep separate values until the user presses Save budgets.
   const [weeklyInput, setWeeklyInput] = useState(String(weeklyBudget));
@@ -89,6 +90,17 @@ export function BudgetScreen({
             ? `${money(Math.max(monthlyBudget - monthTotal, 0))} left this month`
             : "No monthly limit set"}
         </Text>
+      </View>
+      <SectionTitle title="Local backup" />
+      <View style={styles.card}>
+        <Text style={styles.helperText}>
+          Save a JSON copy of your expenses, budgets, and reports on this
+          device.
+        </Text>
+        <Pressable style={styles.primaryButton} onPress={onBackup}>
+          <Ionicons name="download-outline" size={20} color={colors.white} />
+          <Text style={styles.primaryButtonText}>Create backup</Text>
+        </Pressable>
       </View>
     </>
   );

@@ -1,13 +1,19 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
 } from "react";
+import {
+    addDays,
+    getLocalDate,
+    getStartOfMonth,
+    getStartOfWeek,
+} from "../utils/dates";
 
 // This key is used only to name the app's saved data in device storage.
 const storageKey = "centsible.expenseTracker.v1";
@@ -24,8 +30,12 @@ const defaultQuickAdds = [
 // These values are used when no saved data exists.
 const defaultData = {
   expenses: [],
-  weeklyBudget: 250,
-  monthlyBudget: 900,
+  weeklyBudget: null,
+  monthlyBudget: null,
+  weekStartsOn: 1,
+  setupComplete: false,
+  setupDate: null,
+  reports: [],
   quickAdds: defaultQuickAdds,
 };
 
@@ -65,6 +75,11 @@ function readStoredData(value) {
           typeof item.amount === "string",
       )
     : defaultQuickAdds;
+  const setupComplete =
+    typeof parsed.setupComplete === "boolean"
+      ? parsed.setupComplete
+      : Number.isFinite(parsed.weeklyBudget) &&
+        Number.isFinite(parsed.monthlyBudget);
 
   return {
     expenses: parsed.expenses,
@@ -76,6 +91,32 @@ function readStoredData(value) {
       Number.isFinite(parsed.monthlyBudget) && parsed.monthlyBudget >= 0
         ? parsed.monthlyBudget
         : defaultData.monthlyBudget,
+    weekStartsOn:
+      Number.isInteger(parsed.weekStartsOn) &&
+      parsed.weekStartsOn >= 0 &&
+      parsed.weekStartsOn <= 6
+        ? parsed.weekStartsOn
+        : 1,
+    setupComplete,
+    setupDate:
+      typeof parsed.setupDate === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(parsed.setupDate)
+        ? parsed.setupDate
+        : setupComplete
+          ? getLocalDate()
+          : null,
+    reports: Array.isArray(parsed.reports)
+      ? parsed.reports.filter(
+          (report) =>
+            report &&
+            typeof report.id === "string" &&
+            (report.type === "week" || report.type === "month") &&
+            typeof report.startDate === "string" &&
+            typeof report.endDate === "string" &&
+            Number.isFinite(report.spent) &&
+            Number.isFinite(report.budget),
+        )
+      : [],
     quickAdds: quickAdds.slice(0, maxQuickAdds),
   };
 }
@@ -164,6 +205,92 @@ export function ExpenseProvider({ children }) {
     setData((current) => ({ ...current, weeklyBudget, monthlyBudget }));
   }, []);
 
+  const completeSetup = useCallback(
+    (weeklyBudget, monthlyBudget, weekStartsOn) => {
+      setData((current) => ({
+        ...current,
+        weeklyBudget,
+        monthlyBudget,
+        weekStartsOn,
+        setupComplete: true,
+        setupDate: getLocalDate(),
+      }));
+    },
+    [],
+  );
+
+  const archiveClosedPeriods = useCallback((today = getLocalDate()) => {
+    setData((current) => {
+      if (!current.setupComplete || !current.setupDate) return current;
+
+      const reports = [...current.reports];
+      const reportIds = new Set(reports.map((report) => report.id));
+      const addReport = (type, startDate, endDate) => {
+        const id = `${type}:${startDate}`;
+        if (reportIds.has(id)) return;
+
+        const trackedStart =
+          startDate < current.setupDate ? current.setupDate : startDate;
+        const spent = current.expenses
+          .filter(
+            (expense) =>
+              expense.date >= trackedStart && expense.date <= endDate,
+          )
+          .reduce((sum, expense) => sum + expense.amount, 0);
+        const budget =
+          type === "week" ? current.weeklyBudget : current.monthlyBudget;
+
+        reports.push({
+          id,
+          type,
+          startDate,
+          endDate,
+          spent,
+          budget: budget ?? 0,
+          saved: Math.max((budget ?? 0) - spent, 0),
+          overspent: Math.max(spent - (budget ?? 0), 0),
+        });
+        reportIds.add(id);
+      };
+
+      const currentWeekStart = getStartOfWeek(
+        new Date(`${today}T00:00:00`),
+        current.weekStartsOn,
+      );
+      let weekStart = getStartOfWeek(
+        new Date(`${current.setupDate}T00:00:00`),
+        current.weekStartsOn,
+      );
+      while (weekStart < currentWeekStart) {
+        addReport("week", weekStart, addDays(weekStart, 6));
+        weekStart = addDays(weekStart, 7);
+      }
+
+      const currentMonthStart = getStartOfMonth(new Date(`${today}T00:00:00`));
+      const setupMonthStart = getStartOfMonth(
+        new Date(`${current.setupDate}T00:00:00`),
+      );
+      const [setupYear, setupMonth] = setupMonthStart.split("-").map(Number);
+      let monthCursor = new Date(setupYear, setupMonth - 1, 1);
+      while (getLocalDate(monthCursor) < currentMonthStart) {
+        const startDate = getLocalDate(monthCursor);
+        const endDate = getLocalDate(
+          new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0),
+        );
+        addReport("month", startDate, endDate);
+        monthCursor = new Date(
+          monthCursor.getFullYear(),
+          monthCursor.getMonth() + 1,
+          1,
+        );
+      }
+
+      return reports.length === current.reports.length
+        ? current
+        : { ...current, reports };
+    });
+  }, []);
+
   const updateQuickAdd = useCallback((id, field, value) => {
     setData((current) => ({
       ...current,
@@ -222,6 +349,14 @@ export function ExpenseProvider({ children }) {
       addExpense,
       deleteExpense,
       saveBudgets,
+      completeSetup,
+      archiveClosedPeriods,
+      getBackupData: () => ({
+        format: "centsible-expense-tracker-backup",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        data,
+      }),
       updateQuickAdd,
       addQuickAdd,
       removeQuickAdd,
@@ -236,6 +371,8 @@ export function ExpenseProvider({ children }) {
       addExpense,
       deleteExpense,
       saveBudgets,
+      completeSetup,
+      archiveClosedPeriods,
       updateQuickAdd,
       addQuickAdd,
       removeQuickAdd,
